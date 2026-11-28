@@ -2,7 +2,7 @@
 //
 // argv[2] = absolute path to config.json in the app's private files dir.
 // config.json: { apiId, apiHash, session?, port?, stremioConnected?,
-//                stremioUrl?, stremioAddonId? }
+//                stremioUrl?, stremioAddonId?, stremioAuthKey?, stremioNeedKey? }
 //
 // Flow:
 //   1. Start a control server on 127.0.0.1:7001 that the Kotlin UI polls
@@ -21,7 +21,9 @@
 //                              state "running" once /manifest.json answers.
 //   5. In parallel: Stremio pairing QR (stremio-link.js) adds the addon to the
 //      user's Stremio account. stremioConnected=true in config.json once that
-//      succeeds or Stremio is seen requesting a catalog/meta/stream.
+//      succeeds or Stremio is seen requesting a catalog/meta/stream. The
+//      pairing's key is kept (stremioAuthKey); with it, every start puts the
+//      current manifest into the account (new catalogs show up by themselves).
 
 'use strict';
 
@@ -123,9 +125,14 @@ function startControlServer() {
 // and forgets the API keys with it: they come from that account's
 // my.telegram.org app. The next login, maybe another account, then gets its
 // own keys (automatically with a starter key, otherwise typed again).
-// Stremio settings stay.
+// The kept Stremio key goes too; the addon stays in the Stremio account.
 async function logOutOfTelegram() {
   const cfg = readConfig();
+  if (cfg.stremioAuthKey) {
+    await stremioLink.logout(cfg.stremioAuthKey);
+    const { stremioAuthKey, ...rest } = readConfig();
+    writeConfig(rest);
+  }
   if (cfg.session && cfg.apiId && cfg.apiHash) {
     const { TelegramClient, Api } = require('telegram');
     const { StringSession } = require('telegram/sessions');
@@ -280,7 +287,9 @@ function startAddon(cfg) {
 // UI stops asking the user to add it. Stremio syncs installed addons per
 // account, so this usually flips without any action on a second TV.
 function watchStremio(addon) {
-  if (!addon.addonEvents || readConfig().stremioConnected) return;
+  const cfg = readConfig();
+  // stremioNeedKey: keep pairing even though Stremio already uses the addon.
+  if (!addon.addonEvents || cfg.stremioConnected || cfg.stremioNeedKey) return;
   addon.addonEvents.once('stremio-request', () => {
     markStremioConnected();
     console.log('[bootstrap] Stremio is using the addon');
@@ -291,25 +300,58 @@ function defaultManifestUrl(port) {
   return `http://127.0.0.1:${port}/manifest.json`;
 }
 
-// Also remembers the URL and id Stremio knows the addon by (see main()).
-function markStremioConnected() {
+// Also remembers the URL and id Stremio knows the addon by (see main()), and
+// the pairing's session key when there is one.
+function markStremioConnected(authKey) {
   const stored = readConfig();
-  if (!stored.stremioConnected) {
+  if (!stored.stremioConnected || authKey) {
+    const { stremioNeedKey, ...rest } = stored;
     writeConfig({
-      ...stored,
+      ...rest,
       stremioConnected: true,
       stremioUrl: defaultManifestUrl(stored.port),
       stremioAddonId: addonId(stored.port),
+      ...(authKey && { stremioAuthKey: authKey }),
     });
   }
   if (status.state === 'running') setStatus({ ...status, stremioConnected: true });
+}
+
+// With a kept key: bring the account's copy of the manifest up to date. Retries
+// on network trouble; a key Stremio rejects is dropped and pairing starts over.
+async function syncStremio() {
+  const { manifestUrl } = await addonReady;
+  for (let wait = 60_000; ; wait = Math.min(wait * 2, 30 * 60_000)) {
+    const key = readConfig().stremioAuthKey;
+    if (!key) return;
+    try {
+      const result = await stremioLink.syncAddon(key, manifestUrl);
+      console.log('[bootstrap] Stremio entry ' + (result === 'installed' ? 'updated' : 'up to date'));
+      return;
+    } catch (err) {
+      if (stremioLink.isDeadSession(err)) {
+        console.log('[bootstrap] Stremio key no longer valid, pairing again');
+        const { stremioAuthKey, ...rest } = readConfig();
+        writeConfig({ ...rest, stremioConnected: false, stremioNeedKey: true });
+        if (status.state === 'running') setStatus({ ...status, stremioConnected: false });
+        startStremioPairing();
+        return;
+      }
+      console.log('[bootstrap] Stremio update failed, retrying: ' + err.message);
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
 }
 
 // Runs in parallel with Telegram login, so both QR codes can be scanned in one go.
 function startStremioPairing() {
   stremioLink
     .run({
-      isConnected: () => !!readConfig().stremioConnected,
+      isConnected: () => {
+        const c = readConfig();
+        return !!c.stremioAuthKey || (!!c.stremioConnected && !c.stremioNeedKey);
+      },
+      keepsKey: true,
       whenAddonReady: () => addonReady,
       markConnected: markStremioConnected,
       onStatus: (s) => {
@@ -373,7 +415,15 @@ async function main() {
     console.log('[bootstrap] addon address changed, pairing Stremio again');
     writeConfig({ ...readConfig(), stremioConnected: false });
   }
+  // Paired by a version that didn't keep the key: pair once more, so this and
+  // later updates reach the Stremio account without the phone.
+  const now = readConfig();
+  if (now.stremioConnected && !now.stremioAuthKey && !now.stremioNeedKey) {
+    console.log('[bootstrap] no Stremio key kept yet, pairing once more');
+    writeConfig({ ...now, stremioConnected: false, stremioNeedKey: true });
+  }
   startStremioPairing();
+  syncStremio().catch((err) => console.log('[bootstrap] Stremio update: ' + err.message));
 
   const starter = starterLogin.unscramble(readDefaults().starter);
   if ((!cfg.apiId || !cfg.apiHash) && starter) {

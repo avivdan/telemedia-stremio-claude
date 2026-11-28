@@ -7,7 +7,10 @@
 //      TV app uses) and show it as a QR code.
 //   2. The user scans it with the phone camera and confirms on link.stremio.com.
 //   3. With the resulting session key: read the account's addon collection,
-//      add/update Telemedia, write it back, verify — then log that session out.
+//      add/update Telemedia, write it back, verify.
+//   4. Keep the key (app-private config.json) so later versions update their
+//      own entry — new catalogs only show once the account's copy of the
+//      manifest changes, and Stremio TV can't install or update addons itself.
 //
 // The collection API replaces the whole list in one call, so we never write
 // unless we successfully read a non-empty list (Stremio always keeps its
@@ -22,9 +25,21 @@ const POLL_MS = 3000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function getJson(url, init) {
-  const res = await fetch(url, init);
+async function getJson(url, init = {}) {
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
   return res.json();
+}
+
+class StremioApiError extends Error {
+  constructor(method, error) {
+    super(`${method}: ${error.message || JSON.stringify(error)}`);
+    this.code = error.code;
+  }
+}
+
+// A key Stremio no longer accepts (logged out on the web, password changed).
+function isDeadSession(err) {
+  return err instanceof StremioApiError && (err.code === 1 || /session/i.test(err.message));
 }
 
 async function api(method, body) {
@@ -33,8 +48,19 @@ async function api(method, body) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  if (json.error) throw new Error(`${method}: ${json.error.message || JSON.stringify(json.error)}`);
+  if (json.error) throw new StremioApiError(method, json.error);
   return json.result;
+}
+
+function logout(authKey) {
+  return api('logout', { type: 'Logout', authKey }).catch(() => {});
+}
+
+// With a kept key: put this addon's current manifest into the account.
+// 'already-installed' when it is up to date (one read, no write).
+async function syncAddon(authKey, manifestUrl) {
+  const manifest = await getJson(manifestUrl);
+  return installAddon(authKey, manifestUrl, manifest);
 }
 
 // Pure: the collection with Telemedia added or refreshed. Returns null when
@@ -73,9 +99,11 @@ async function installAddon(authKey, transportUrl, manifest) {
 
 // Runs the pairing loop until the addon is in the account (or the host says
 // Stremio already uses it). `host` supplies:
-//   isConnected()      → true once Stremio is known to use the addon
+//   isConnected()      → true once pairing is no longer needed
 //   whenAddonReady()   → Promise<{ manifestUrl }> resolving once the addon serves
-//   markConnected()    → persist "connected"
+//   keepsKey           → true: markConnected(key) gets the session key to keep;
+//                        otherwise markConnected() and the session is ended
+//   markConnected(key) → persist "connected" (and the key)
 //   onStatus(s)        → { state: 'waiting'|'installing'|'done'|'error', link?, error? }
 async function run(host) {
   const log = (m) => console.log('[stremio-link] ' + m);
@@ -112,22 +140,22 @@ async function run(host) {
     host.onStatus({ state: 'installing' });
     try {
       const { manifestUrl } = await host.whenAddonReady();
-      const manifest = await getJson(manifestUrl);
-      const result = await installAddon(authKey, manifestUrl, manifest);
-      log(result);
-      host.markConnected();
+      log(await syncAddon(authKey, manifestUrl));
+      if (host.keepsKey) host.markConnected(authKey);
+      else {
+        host.markConnected();
+        logout(authKey); // host doesn't keep it: end the session
+      }
       host.onStatus({ state: 'done' });
       return;
     } catch (err) {
       log('install failed: ' + err.message);
       host.onStatus({ state: 'error', error: err.message });
+      logout(authKey); // a failed pairing keeps nothing
       await sleep(10_000);
-    } finally {
-      // The pairing created a session just for us; end it, keep nothing.
-      api('logout', { type: 'Logout', authKey }).catch(() => {});
     }
   }
   host.onStatus({ state: 'done' });
 }
 
-module.exports = { run, mergeAddonCollection };
+module.exports = { run, syncAddon, logout, isDeadSession, mergeAddonCollection };
