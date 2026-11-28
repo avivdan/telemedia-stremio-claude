@@ -74,15 +74,26 @@ interface PopularTitlesResponse {
 
 const listCache = makeCache<StremioMetaPreview[]>(100, TTL_MS);
 
+export interface PopularQuery {
+  country?: string;              // default CATALOG_COUNTRY
+  packages?: string[];           // streaming services; none = all
+  productionCountries?: string[]; // e.g. ['IL'] for Israeli-made titles
+}
+
+export function popularOnProvider(pkg: string, type: 'movie' | 'series', skip = 0) {
+  return popularTitles({ packages: [pkg] }, type, skip);
+}
+
 // Stremio pages via `skip`; JustWatch via cursors with at most ~100 per
 // request. Fetch 50-item pages until the requested depth, cache per depth.
-export async function popularOnProvider(
-  pkg: string,
+export async function popularTitles(
+  query: PopularQuery,
   type: 'movie' | 'series',
   skip = 0,
 ): Promise<StremioMetaPreview[]> {
+  const country = query.country ?? config.catalog.country;
   const want = Math.min(MAX_ITEMS, Math.ceil((skip + PAGE) / PAGE) * PAGE);
-  const key = `${config.catalog.country}|${config.catalog.language}|${pkg}|${type}|${want}`;
+  const key = [country, config.catalog.language, query.packages ?? '', query.productionCountries ?? '', type, want].join('|');
   const all = await cached(listCache, key, async () => {
     const edges: JustWatchEdge[] = [];
     let after: string | null = null;
@@ -93,11 +104,15 @@ export async function popularOnProvider(
         {
           query: QUERY,
           variables: {
-            country: config.catalog.country,
+            country,
             language: config.catalog.language,
             first: PAGE,
             after,
-            filter: { packages: [pkg], objectTypes: [type === 'movie' ? 'MOVIE' : 'SHOW'] },
+            filter: {
+              objectTypes: [type === 'movie' ? 'MOVIE' : 'SHOW'],
+              ...(query.packages && { packages: query.packages }),
+              ...(query.productionCountries && { productionCountries: query.productionCountries }),
+            },
           },
         },
         { headers: { Accept: 'application/json' } },

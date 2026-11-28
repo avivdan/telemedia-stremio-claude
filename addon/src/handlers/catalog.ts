@@ -9,8 +9,8 @@
 import { config } from '../config';
 import * as tg from '../api/telegram';
 import { hebrewSearch } from '../api/hebrewSearch';
-import { popularOnProvider } from '../api/justwatch';
-import { HEBREW_SEARCH_CATALOG, PROVIDERS } from '../manifest';
+import { popularOnProvider, popularTitles } from '../api/justwatch';
+import { HEBREW_SEARCH_CATALOG, ISRAEL_CATALOGS, PROVIDERS } from '../manifest';
 import { hasHebrew } from '../search/matching';
 import { chatToPreview, messageToPreview } from '../mappers/catalogMapper';
 import { makeCache, cached } from '../utils/cache';
@@ -51,6 +51,19 @@ async function resolveCatalog(
     case 'telemedia-world':
       return listChatVideos(String(config.chats.world), extra?.search ?? '');
     default: {
+      const il = ISRAEL_CATALOGS.find((c) => c.id === id && c.type === type);
+      if (il) {
+        try {
+          return await popularTitles(
+            { country: 'IL', ...(il.israeliMade && { productionCountries: ['IL'] }) },
+            il.type,
+            Number(extra?.skip ?? 0),
+          );
+        } catch (err) {
+          log.warn('israel catalog failed', id, (err as Error).message);
+          return [];
+        }
+      }
       // telemedia-prov-<providerId>-<movie|series>. Unknown ids — e.g. the
       // removed Movies/TV catalogs, still listed in manifests cached by
       // Stremio — return nothing.

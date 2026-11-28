@@ -34,6 +34,13 @@ function providerCatalogs() {
   return out;
 }
 
+// Rows for Israel from JustWatch (country IL, whatever CATALOG_COUNTRY is).
+export const ISRAEL_CATALOGS = [
+  { id: 'telemedia-il-popular-series', type: 'series', name: 'Popular in Israel - Telemedia', israeliMade: false },
+  { id: 'telemedia-il-series', type: 'series', name: 'Israeli Series - Telemedia', israeliMade: true },
+  { id: 'telemedia-il-movies', type: 'movie', name: 'Israeli Movies - Telemedia', israeliMade: true },
+] as const;
+
 export const HEBREW_SEARCH_CATALOG = 'telemedia-he-search';
 
 const ownIdPrefixes = ['tg:', 'tgchat:'];
@@ -42,7 +49,7 @@ export const manifest = {
   // The TV app gives an addon on a non-default port its own id, so it gets its
   // own entry in a Stremio account shared with TVs on the default port.
   id: process.env.TELEMEDIA_ADDON_ID || 'community.telemedia',
-  version: '0.3.0',
+  version: '0.4.0',
   name: 'Telemedia',
   description:
     'Stream videos from your Telegram chats (port of Kodi plugin.video.telemedia).',
@@ -65,6 +72,12 @@ export const manifest = {
       id: HEBREW_SEARCH_CATALOG,
       name: 'חיפוש בעברית',
       extra: [{ name: 'search', isRequired: true }],
+    })),
+    ...ISRAEL_CATALOGS.map(({ id, type, name }) => ({
+      type,
+      id,
+      name,
+      extra: [{ name: 'skip', isRequired: false }],
     })),
     {
       type: 'series',
