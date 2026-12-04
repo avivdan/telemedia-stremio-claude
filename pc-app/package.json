@@ -1,7 +1,7 @@
 {
   "name": "telemedia-pc",
   "productName": "Telemedia",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Telemedia for Windows: Telegram videos in Stremio, from a tray app.",
   "private": true,
   "scripts": {
