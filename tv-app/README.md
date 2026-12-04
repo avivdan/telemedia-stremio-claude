@@ -118,8 +118,8 @@ npm run tv:libnode                          # once: Node runtime → tv-app/app/
 npm run tv:deploy -- 192.168.0.114:5555     # bundle addon, build APK, adb install, restart, wait for "running"
 ```
 
-`tv:deploy` uses `JAVA_HOME`/`ANDROID_HOME`, falling back to
-`%LOCALAPPDATA%\Android\{jdk-17,Sdk}`.
+`tv:deploy` and `tv:release` use `JAVA_HOME`/`ANDROID_HOME`, falling back to
+`~/.android-tools/{jdk-17,sdk}`, then `%LOCALAPPDATA%\Android\{jdk-17,Sdk}`.
 
 **Keys.** None are built into the APK. Titles, Hebrew search and the
 streaming-service rows come from Cinemeta, Wikidata and JustWatch, all keyless.

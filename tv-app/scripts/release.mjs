@@ -16,6 +16,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from '
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withToolchain } from './toolchain.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const tvApp = join(here, '..');
@@ -45,20 +46,16 @@ if (!existsSync(keystore)) {
   process.exit(1);
 }
 
-// --- toolchain (same fallbacks as deploy.mjs) ------------------------------------
-const env = {
+// --- toolchain (see toolchain.mjs) --------------------------------------------------
+// Checked before the bundle step, so a missing JDK fails fast and clearly.
+const env = withToolchain({
   ...process.env,
   TELEMEDIA_VERSION: version,
   TELEMEDIA_KEYSTORE: keystore,
   TELEMEDIA_KEYSTORE_PASSWORD: props.storePassword,
   TELEMEDIA_KEY_ALIAS: props.keyAlias,
   TELEMEDIA_KEY_PASSWORD: props.keyPassword,
-};
-const localAndroid = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Android') : '';
-const isJdk = (p) => p && existsSync(join(p, 'bin', process.platform === 'win32' ? 'java.exe' : 'java'));
-const isSdk = (p) => p && existsSync(join(p, 'platforms'));
-if (!isJdk(env.JAVA_HOME) && isJdk(join(localAndroid, 'jdk-17'))) env.JAVA_HOME = join(localAndroid, 'jdk-17');
-if (!isSdk(env.ANDROID_HOME) && isSdk(join(localAndroid, 'Sdk'))) env.ANDROID_HOME = join(localAndroid, 'Sdk');
+});
 
 const run = (cmd, opts = {}) => {
   console.log(`\n> ${cmd}`);

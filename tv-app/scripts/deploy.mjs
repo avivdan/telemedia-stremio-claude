@@ -5,13 +5,13 @@
 //   npm run tv:deploy                         (uses TV_ADB_SERIAL or the only adb device)
 //   npm run tv:deploy -- 192.168.0.114:5555   (explicit device)
 //
-// Toolchain: uses JAVA_HOME / ANDROID_HOME if they point at a JDK / full SDK,
-// otherwise falls back to %LOCALAPPDATA%\Android\{jdk-17,Sdk}.
+// Toolchain: JAVA_HOME / ANDROID_HOME, else ~/.android-tools or
+// %LOCALAPPDATA%\Android (see toolchain.mjs).
 
 import { execSync, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withToolchain } from './toolchain.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const androidDir = join(here, '..');
@@ -25,14 +25,7 @@ const run = (cmd, opts = {}) => {
 const capture = (cmd) => execSync(cmd, { encoding: 'utf8' }).trim();
 
 // --- toolchain ---------------------------------------------------------------
-const env = { ...process.env };
-const localAndroid = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Android') : '';
-const isJdk = (p) => p && existsSync(join(p, 'bin', process.platform === 'win32' ? 'java.exe' : 'java'));
-const isSdk = (p) => p && existsSync(join(p, 'platforms'));
-if (!isJdk(env.JAVA_HOME) && isJdk(join(localAndroid, 'jdk-17'))) env.JAVA_HOME = join(localAndroid, 'jdk-17');
-if (!isSdk(env.ANDROID_HOME) && isSdk(join(localAndroid, 'Sdk'))) env.ANDROID_HOME = join(localAndroid, 'Sdk');
-if (!isJdk(env.JAVA_HOME)) throw new Error('No JDK found: set JAVA_HOME (JDK 17).');
-if (!isSdk(env.ANDROID_HOME)) throw new Error('No Android SDK found: set ANDROID_HOME.');
+const env = withToolchain(process.env);
 
 // --- device ------------------------------------------------------------------
 let serial = process.argv[2] || process.env.TV_ADB_SERIAL || '';
